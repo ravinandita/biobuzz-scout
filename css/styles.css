@@ -27,13 +27,14 @@ body { padding-bottom: env(safe-area-inset-bottom); }
 }
 
 .app-header {
-  display: flex; align-items: center; justify-content: space-between;
   background: var(--green); color: #fff; padding: 10px 14px;
   position: sticky; top: 0; z-index: 20;
 }
+.app-header-row { display: flex; align-items: center; justify-content: space-between; }
 .app-header-left { display: flex; flex-direction: column; line-height: 1.2; }
 .app-title { font-weight: 700; font-size: 18px; }
 .header-context { font-size: 12px; opacity: 0.9; }
+.app-header-credit { font-size: 10px; opacity: 0.75; text-align: center; margin-top: 4px; }
 .icon-button {
   background: rgba(255,255,255,0.15); border: none; color: #fff; font-size: 22px;
   width: 48px; height: 48px; border-radius: 50%; cursor: pointer; flex-shrink: 0; margin-left: 10px;

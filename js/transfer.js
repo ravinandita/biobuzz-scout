@@ -1,0 +1,314 @@
+// The QR Sync Hub: batching records into QR-sized parts, importing them on
+// the Master, duplicate detection, receipts, and full event backups.
+window.Transfer = (function () {
+  const MAGIC = 'biobuzz';
+  const RECEIPT_MAGIC = 'biobuzz-receipt';
+  const MAX_MATCHES_PER_PART = 5;
+  const MAX_PITS_PER_PART = 2;
+
+  function isPending(rec) {
+    return (rec.version || 1) > (rec.syncedVersion || 0);
+  }
+
+  function chunk(arr, size) {
+    const out = [];
+    for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+    return out;
+  }
+
+  async function buildBatchParts(setup, matches, pits) {
+    const batchId = Utils.uuid();
+    const rawParts = [];
+    chunk(matches, MAX_MATCHES_PER_PART).forEach((items) => rawParts.push({ type: 'm', items }));
+    chunk(pits, MAX_PITS_PER_PART).forEach((items) => rawParts.push({ type: 'p', items }));
+    if (rawParts.length === 0) return { batchId, parts: [] };
+
+    const chk = await Utils.pinCheckValue(setup.teamNumber, setup.eventCode, setup.teamPin, batchId);
+    const parts = rawParts.map((rp, idx) => {
+      const payload = {
+        k: MAGIC,
+        v: 1,
+        tn: setup.teamNumber,
+        ec: setup.eventCode,
+        chk,
+        bi: batchId,
+        si: setup.scoutId,
+        sn: setup.scoutName,
+        pi: idx + 1,
+        pc: rawParts.length,
+        ty: rp.type,
+      };
+      if (rp.type === 'm') payload.ms = rp.items.map(Model.packMatch);
+      else payload.ps = rp.items.map(Model.packPit);
+      const text = JSON.stringify(payload);
+      const summary =
+        rp.type === 'm'
+          ? `${rp.items.length} match ${rp.items.length === 1 ? 'entry' : 'entries'} (Matches ${rp.items.map((m) => m.match).join(', ')})`
+          : `${rp.items.length} pit report${rp.items.length === 1 ? '' : 's'} (Team ${rp.items.map((p) => p.teamNumber).join(', ')})`;
+      return { index: idx + 1, count: rawParts.length, text, summary, type: rp.type };
+    });
+    return { batchId, parts };
+  }
+
+  function parsePayload(text) {
+    let obj;
+    try {
+      obj = JSON.parse(text.trim());
+    } catch (e) {
+      return { error: 'damaged', message: "That code or text didn't scan as a BIOBUZZ transfer. Try again, or ask the scout to re-send it." };
+    }
+    if (!obj || obj.k !== MAGIC) {
+      return { error: 'damaged', message: "That doesn't look like a BIOBUZZ transfer. Check it's a Scout QR or transfer text, not something else." };
+    }
+    if (obj.v !== 1) {
+      return { error: 'version', message: 'This transfer needs a different app version. Make sure both devices are on the same version of the app.' };
+    }
+    return { ok: true, obj };
+  }
+
+  async function checkOwnership(obj, setup) {
+    if (String(obj.tn) !== String(setup.teamNumber)) {
+      return { error: 'team', message: `This transfer is for Team ${obj.tn}, but this Master is set up for Team ${setup.teamNumber}. Check the Team Number on one of the devices.` };
+    }
+    if (String(obj.ec) !== String(setup.eventCode)) {
+      return { error: 'event', message: `This transfer is for Event "${obj.ec}", but this Master is set up for event "${setup.eventCode}". Check the Event Code.` };
+    }
+    const expected = await Utils.pinCheckValue(obj.tn, obj.ec, setup.teamPin, obj.bi);
+    if (expected !== obj.chk) {
+      return { error: 'pin', message: "This transfer's Team PIN doesn't match this Master's PIN. Check the Team PIN on both devices." };
+    }
+    return { ok: true };
+  }
+
+  async function findDupPartners(dupKey, excludeRecordId) {
+    const rows = await Db.getAllByIndex('matches', 'dupKey', dupKey);
+    return rows.filter((r) => r.recordId !== excludeRecordId);
+  }
+
+  async function resolveDupReview(dupKey) {
+    const partners = await findDupPartners(dupKey, null);
+    if (partners.length < 2) {
+      await Db.del('dupReviews', dupKey);
+      return;
+    }
+    const existing = await Db.get('dupReviews', dupKey);
+    if (existing && existing.status === 'resolved') return;
+    const earliest = partners.slice().sort((a, b) => (a.updatedAt || '').localeCompare(b.updatedAt || ''))[0];
+    await Db.put('dupReviews', {
+      dupKey,
+      status: 'auto',
+      approvedRecordId: earliest.recordId,
+      candidateIds: partners.map((p) => p.recordId),
+      updatedAt: Utils.nowIso(),
+    });
+  }
+
+  // Imports one scanned/pasted/file part on the Master. Returns a result the
+  // UI can show immediately, e.g. "3 added · 1 already here · 1 needs review".
+  async function importPart(text, setup) {
+    const parsed = parsePayload(text);
+    if (parsed.error) return parsed;
+    const obj = parsed.obj;
+    const owner = await checkOwnership(obj, setup);
+    if (owner.error) return owner;
+
+    const partKey = `${obj.bi}::${obj.pi}`;
+    const already = await Db.get('partLog', partKey);
+
+    let added = 0,
+      updated = 0,
+      alreadyHere = 0,
+      needsReview = 0;
+    const matchIds = [];
+    const pitIds = [];
+
+    if (obj.ty === 'm' && Array.isArray(obj.ms)) {
+      for (const packed of obj.ms) {
+        const incoming = Model.unpackMatch(packed);
+        const existing = await Db.get('matches', incoming.recordId);
+        let finalVersion = incoming.version;
+        if (!existing) {
+          await Db.put('matches', incoming);
+          added++;
+        } else if (incoming.version > existing.version) {
+          await Db.put('matches', Object.assign({}, incoming, { syncedVersion: existing.syncedVersion }));
+          updated++;
+        } else {
+          finalVersion = existing.version;
+          alreadyHere++;
+        }
+        const partners = await findDupPartners(incoming.dupKey, incoming.recordId);
+        if (partners.length > 0) {
+          needsReview++;
+          await resolveDupReview(incoming.dupKey);
+        }
+        matchIds.push({ recordId: incoming.recordId, version: finalVersion });
+      }
+    } else if (obj.ty === 'p' && Array.isArray(obj.ps)) {
+      for (const packed of obj.ps) {
+        const incoming = Model.unpackPit(packed);
+        const existing = await Db.get('pit', incoming.recordId);
+        let finalVersion = incoming.version;
+        if (!existing) {
+          await Db.put('pit', incoming);
+          added++;
+        } else if (incoming.version > existing.version) {
+          await Db.put('pit', incoming);
+          updated++;
+        } else {
+          finalVersion = existing.version;
+          alreadyHere++;
+        }
+        pitIds.push({ recordId: incoming.recordId, version: finalVersion });
+      }
+    }
+
+    await Db.put('partLog', {
+      partKey,
+      batchId: obj.bi,
+      partIndex: obj.pi,
+      partCount: obj.pc,
+      scoutId: obj.si,
+      scoutName: obj.sn,
+      savedAt: Utils.nowIso(),
+      matchIds,
+      pitIds,
+    });
+
+    return {
+      ok: true,
+      repeat: !!already,
+      added,
+      updated,
+      alreadyHere,
+      needsReview,
+      partIndex: obj.pi,
+      partCount: obj.pc,
+      batchId: obj.bi,
+      type: obj.ty,
+    };
+  }
+
+  async function buildReceipt(batchId) {
+    const allParts = await Db.getAll('partLog');
+    const mine = allParts.filter((p) => p.batchId === batchId);
+    if (mine.length === 0) return null;
+    const matchIds = [];
+    const pitIds = [];
+    const seenM = new Set();
+    const seenP = new Set();
+    mine.forEach((p) => {
+      (p.matchIds || []).forEach((m) => {
+        if (!seenM.has(m.recordId)) {
+          seenM.add(m.recordId);
+          matchIds.push(m);
+        }
+      });
+      (p.pitIds || []).forEach((pi) => {
+        if (!seenP.has(pi.recordId)) {
+          seenP.add(pi.recordId);
+          pitIds.push(pi);
+        }
+      });
+    });
+    const partsPresent = new Set(mine.map((p) => p.partIndex));
+    const totalParts = mine[0].partCount;
+    const payload = {
+      k: RECEIPT_MAGIC,
+      v: 1,
+      bi: batchId,
+      partsReceived: partsPresent.size,
+      partsTotal: totalParts,
+      items: matchIds,
+      pitItems: pitIds,
+    };
+    return { text: JSON.stringify(payload), matchCount: matchIds.length, pitCount: pitIds.length, partsReceived: partsPresent.size, partsTotal: totalParts };
+  }
+
+  function parseReceipt(text) {
+    let obj;
+    try {
+      obj = JSON.parse(text.trim());
+    } catch (e) {
+      return { error: 'damaged', message: "That doesn't look like a receipt. Try scanning or pasting it again." };
+    }
+    if (!obj || obj.k !== RECEIPT_MAGIC) {
+      return { error: 'damaged', message: "That doesn't look like a receipt from the Master device." };
+    }
+    return { ok: true, obj };
+  }
+
+  // Scout side: marks local records Synced up to the version the Master
+  // acknowledged. A record the scout edited afterward stays pending.
+  async function applyReceipt(obj) {
+    let syncedCount = 0;
+    for (const item of obj.items || []) {
+      const rec = await Db.get('matches', item.recordId);
+      if (rec && item.version >= (rec.syncedVersion || 0)) {
+        rec.syncedVersion = Math.max(rec.syncedVersion || 0, item.version);
+        await Db.put('matches', rec);
+        syncedCount++;
+      }
+    }
+    let pitSyncedCount = 0;
+    for (const item of obj.pitItems || []) {
+      const rec = await Db.get('pit', item.recordId);
+      if (rec && item.version >= (rec.syncedVersion || 0)) {
+        rec.syncedVersion = Math.max(rec.syncedVersion || 0, item.version);
+        await Db.put('pit', rec);
+        pitSyncedCount++;
+      }
+    }
+    return { syncedCount, pitSyncedCount };
+  }
+
+  async function exportBackup(setup) {
+    const [matches, pit, dupReviews, metaAll] = await Promise.all([
+      Db.getAll('matches'),
+      Db.getAll('pit'),
+      Db.getAll('dupReviews'),
+      Db.getAll('meta'),
+    ]);
+    return JSON.stringify(
+      {
+        k: 'biobuzz-backup',
+        v: 1,
+        exportedAt: Utils.nowIso(),
+        teamNumber: setup.teamNumber,
+        eventCode: setup.eventCode,
+        matches,
+        pit,
+        dupReviews,
+        meta: metaAll,
+      },
+      null,
+      2
+    );
+  }
+
+  async function restoreBackup(text) {
+    const obj = JSON.parse(text);
+    if (!obj || obj.k !== 'biobuzz-backup') throw new Error('Not a BIOBUZZ backup file.');
+    await Db.clearStore('matches');
+    await Db.clearStore('pit');
+    await Db.clearStore('dupReviews');
+    await Db.clearStore('meta');
+    for (const m of obj.matches || []) await Db.put('matches', m);
+    for (const p of obj.pit || []) await Db.put('pit', p);
+    for (const d of obj.dupReviews || []) await Db.put('dupReviews', d);
+    for (const me of obj.meta || []) await Db.put('meta', me);
+    return { matchCount: (obj.matches || []).length, pitCount: (obj.pit || []).length, teamNumber: obj.teamNumber, eventCode: obj.eventCode };
+  }
+
+  return {
+    isPending,
+    buildBatchParts,
+    importPart,
+    buildReceipt,
+    parseReceipt,
+    applyReceipt,
+    resolveDupReview,
+    exportBackup,
+    restoreBackup,
+  };
+})();

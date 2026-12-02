@@ -1,0 +1,399 @@
+// QR Sync Hub. Scout side generates/shows batch QR codes and scans the
+// receipt back. Master side scans/imports and issues receipts + backups.
+window.UiSync = (function () {
+  let scoutContainer = null;
+  let masterContainer = null;
+  let batchParts = [];
+  let batchIndex = 0;
+  let activeScanner = null;
+  let lastScanText = '';
+  let lastScanAt = 0;
+
+  // ---------- Scout side ----------
+
+  async function pendingScoutRecords(setup) {
+    const matches = (await Db.getAllByIndex('matches', 'scoutId', setup.scoutId)).filter(Transfer.isPending);
+    const pit = (await Db.getAll('pit')).filter((r) => r.scoutId === setup.scoutId && Transfer.isPending(r));
+    return { matches, pit };
+  }
+
+  async function renderScout(container) {
+    scoutContainer = container;
+    const setup = App.requireSetup();
+    if (!setup) return;
+    const { matches, pit } = await pendingScoutRecords(setup);
+    container.innerHTML = `
+      <div class="card">
+        <h2>Send Your Records</h2>
+        <div class="btn-row" style="margin-bottom:12px;">
+          <span class="badge amber">${matches.length} Unsynced Match${matches.length === 1 ? '' : 'es'} Ready</span>
+          <span class="badge amber">${pit.length} Pending Pit Report${pit.length === 1 ? '' : 's'}</span>
+        </div>
+        <button id="gen-batch" class="btn" ${matches.length + pit.length === 0 ? 'disabled' : ''}>Generate Batch QR Codes</button>
+        <p class="muted">Show the code to the Master's camera, or use Copy Text / Save File if scanning is hard.</p>
+      </div>
+      <div id="batch-area"></div>
+      <div class="card">
+        <h2>Confirm Receipt</h2>
+        <p class="muted">After the Master finishes your batch, scan or paste its receipt here to mark your records Synced.</p>
+        <button id="scan-receipt-btn" class="btn secondary">Scan Receipt (camera)</button>
+        <video id="receipt-video" class="hidden" autoplay playsinline muted></video>
+        <canvas id="receipt-canvas" class="hidden"></canvas>
+        <div class="field" style="margin-top:10px;">
+          <label for="receipt-text">Or paste receipt text</label>
+          <textarea id="receipt-text" placeholder="paste the receipt text here"></textarea>
+        </div>
+        <button id="apply-receipt-btn" class="btn secondary">Apply Receipt Text</button>
+        <div id="receipt-result" class="muted" style="margin-top:8px;"></div>
+      </div>`;
+
+    container.querySelector('#gen-batch').addEventListener('click', async () => {
+      const { matches: m2, pit: p2 } = await pendingScoutRecords(setup);
+      const result = await Transfer.buildBatchParts(setup, m2, p2);
+      batchParts = result.parts;
+      batchIndex = 0;
+      renderBatchArea();
+    });
+
+    container.querySelector('#scan-receipt-btn').addEventListener('click', () => startReceiptScanner(setup));
+    container.querySelector('#apply-receipt-btn').addEventListener('click', async () => {
+      const text = container.querySelector('#receipt-text').value;
+      await handleReceiptText(text, setup);
+    });
+  }
+
+  function renderBatchArea() {
+    const area = scoutContainer.querySelector('#batch-area');
+    if (!batchParts.length) {
+      area.innerHTML = '';
+      return;
+    }
+    const part = batchParts[batchIndex];
+    area.innerHTML = `
+      <div class="card">
+        <h3>Part ${part.index} of ${part.count} — ${Utils.escapeHtml(part.summary)}</h3>
+        <div class="qr-box"><div id="qr-render"></div></div>
+        <div class="btn-row" style="margin-top:10px;">
+          <button id="batch-prev" class="btn secondary small" ${batchIndex === 0 ? 'disabled' : ''}>&larr; Prev</button>
+          <button id="batch-next" class="btn secondary small" ${batchIndex === batchParts.length - 1 ? 'disabled' : ''}>Next &rarr;</button>
+        </div>
+        <div class="field" style="margin-top:10px;">
+          <label>Transfer Text</label>
+          <textarea id="transfer-text" readonly onclick="this.select()">${Utils.escapeHtml(part.text)}</textarea>
+        </div>
+        <div class="btn-row">
+          <button id="copy-text" class="btn secondary small">Copy Transfer Text</button>
+          <button id="save-file" class="btn secondary small">Save Transfer File</button>
+        </div>
+      </div>`;
+    QR.renderTo(area.querySelector('#qr-render'), part.text, 6);
+    area.querySelector('#batch-prev').addEventListener('click', () => {
+      batchIndex = Math.max(0, batchIndex - 1);
+      renderBatchArea();
+    });
+    area.querySelector('#batch-next').addEventListener('click', () => {
+      batchIndex = Math.min(batchParts.length - 1, batchIndex + 1);
+      renderBatchArea();
+    });
+    area.querySelector('#copy-text').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(part.text);
+        App.toast('Transfer text copied.');
+      } catch (e) {
+        area.querySelector('#transfer-text').select();
+        App.toast('Select the text box and copy manually.');
+      }
+    });
+    area.querySelector('#save-file').addEventListener('click', () => {
+      Utils.downloadTextFile(`biobuzz-part-${part.index}-of-${part.count}.json`, part.text);
+    });
+  }
+
+  async function startReceiptScanner(setup) {
+    const video = scoutContainer.querySelector('#receipt-video');
+    const canvas = scoutContainer.querySelector('#receipt-canvas');
+    video.classList.remove('hidden');
+    if (activeScanner) activeScanner.stop();
+    activeScanner = await QR.startScanner(video, canvas, null, async (text) => {
+      const now = Date.now();
+      if (text === lastScanText && now - lastScanAt < 4000) return;
+      lastScanText = text;
+      lastScanAt = now;
+      await handleReceiptText(text, setup);
+    }, (err) => {
+      App.toast('Could not open the camera. Use Paste Receipt Text instead.');
+      video.classList.add('hidden');
+    });
+  }
+
+  async function handleReceiptText(text, setup) {
+    const parsed = Transfer.parseReceipt(text);
+    const resultEl = scoutContainer.querySelector('#receipt-result');
+    if (parsed.error) {
+      resultEl.textContent = parsed.message;
+      return;
+    }
+    const applied = await Transfer.applyReceipt(parsed.obj);
+    resultEl.textContent = `Marked ${applied.syncedCount} match(es) and ${applied.pitSyncedCount} pit report(s) Synced.`;
+    if (activeScanner) {
+      activeScanner.stop();
+      activeScanner = null;
+    }
+    await renderScout(scoutContainer);
+  }
+
+  // ---------- Master side ----------
+
+  async function renderMaster(container) {
+    masterContainer = container;
+    const setup = App.requireSetup();
+    if (!setup) return;
+    const recentBatches = await listRecentBatches();
+    const dupReviewRows = await loadDupReviews();
+    const banner = await App.sampleBannerHtml();
+    container.innerHTML = banner + `
+      <div class="card">
+        <h2>Import From a Scout</h2>
+        <div class="field">
+          <label>Camera</label>
+          <select id="camera-select"><option value="">Choose a camera…</option></select>
+        </div>
+        <button id="start-scan" class="btn">Scan Scout QR</button>
+        <video id="scan-video" class="hidden" autoplay playsinline muted></video>
+        <canvas id="scan-canvas" class="hidden"></canvas>
+        <div class="field" style="margin-top:10px;">
+          <label for="open-file">Open Transfer File</label>
+          <input id="open-file" type="file" accept="application/json,.json,.txt" />
+        </div>
+        <div class="field">
+          <label for="paste-text">Paste Transfer Text</label>
+          <textarea id="paste-text" placeholder="paste transfer text here"></textarea>
+          <button id="paste-import" class="btn secondary small" style="margin-top:6px;">Import Pasted Text</button>
+        </div>
+        <div id="import-result" class="muted"></div>
+      </div>
+
+      <div class="card">
+        <h2>Duplicate Observations Needing Review</h2>
+        <div id="dup-review-area">${dupReviewRows.length ? '' : '<p class="muted">None right now.</p>'}</div>
+      </div>
+
+      <div class="card">
+        <h2>Finish a Batch &amp; Show Receipt</h2>
+        <div id="batches-list">${recentBatches.length ? '' : '<p class="muted">No batches imported yet.</p>'}</div>
+      </div>
+      <div id="receipt-area"></div>`;
+
+    App.wireSampleBanner(container, () => renderMaster(container));
+    renderDupReviews(dupReviewRows);
+    renderBatchesList(recentBatches);
+
+    QR.listCameras()
+      .then((cams) => {
+        const sel = container.querySelector('#camera-select');
+        cams.forEach((c, i) => {
+          const opt = document.createElement('option');
+          opt.value = c.deviceId;
+          opt.textContent = c.label || `Camera ${i + 1}`;
+          sel.appendChild(opt);
+        });
+        const def = QR.pickDefaultDeviceId(cams);
+        if (def) sel.value = def;
+      })
+      .catch(() => {});
+
+    container.querySelector('#start-scan').addEventListener('click', () => startMasterScanner(setup));
+    container.querySelector('#open-file').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const text = await Utils.readFileAsText(file);
+      await handleImportText(text, setup);
+      e.target.value = '';
+    });
+    container.querySelector('#paste-import').addEventListener('click', async () => {
+      const text = container.querySelector('#paste-text').value;
+      await handleImportText(text, setup);
+    });
+  }
+
+  async function startMasterScanner(setup) {
+    const video = masterContainer.querySelector('#scan-video');
+    const canvas = masterContainer.querySelector('#scan-canvas');
+    const deviceId = masterContainer.querySelector('#camera-select').value || null;
+    video.classList.remove('hidden');
+    if (activeScanner) activeScanner.stop();
+    activeScanner = await QR.startScanner(video, canvas, deviceId, async (text) => {
+      const now = Date.now();
+      if (text === lastScanText && now - lastScanAt < 3000) return;
+      lastScanText = text;
+      lastScanAt = now;
+      await handleImportText(text, setup);
+    }, () => {
+      App.toast('Could not open the camera. Use Open Transfer File or Paste Transfer Text instead.');
+      video.classList.add('hidden');
+    });
+  }
+
+  async function handleImportText(text, setup) {
+    const resultEl = masterContainer.querySelector('#import-result');
+    const result = await Transfer.importPart(text, setup);
+    if (result.error) {
+      resultEl.innerHTML = `<span style="color:#c62828;">${Utils.escapeHtml(result.message)}</span>`;
+      return;
+    }
+    resultEl.innerHTML = `<span style="color:#2e7d32;">Part ${result.partIndex} of ${result.partCount}: ${result.added} added · ${result.updated} updated · ${result.alreadyHere} already here · ${result.needsReview} needs review.</span>`;
+    const dupReviewRows = await loadDupReviews();
+    renderDupReviews(dupReviewRows);
+    const batches = await listRecentBatches();
+    renderBatchesList(batches);
+  }
+
+  async function loadDupReviews() {
+    const rows = await Db.getAll('dupReviews');
+    const out = [];
+    for (const row of rows) {
+      const ids = Array.from(new Set([row.approvedRecordId, ...(row.candidateIds || [])]));
+      const records = [];
+      for (const id of ids) {
+        const rec = await Db.get('matches', id);
+        if (rec) records.push(rec);
+      }
+      out.push({ row, records });
+    }
+    return out;
+  }
+
+  function matchSummaryLine(rec) {
+    return `Match ${Utils.escapeHtml(rec.match)} · Robot ${Utils.escapeHtml(rec.scoutedRobot)} · by ${Utils.escapeHtml(rec.scoutName)} — POLLEN ${rec.pollenMade}, NECTAR ${rec.nectarMade}, TeleOp Tips ${rec.teleopHiveTips}, Auto Tips ${rec.autoHiveTips}`;
+  }
+
+  function renderDupReviews(dupReviewRows) {
+    const area = masterContainer.querySelector('#dup-review-area');
+    if (!area) return;
+    if (!dupReviewRows.length) {
+      area.innerHTML = '<p class="muted">None right now.</p>';
+      return;
+    }
+    area.innerHTML = dupReviewRows
+      .map(({ row, records }) => {
+        return `<div class="card" style="background:#fffde7;">
+          <p><strong>${Utils.escapeHtml(row.dupKey)}</strong> — ${row.status === 'resolved' ? 'Resolved' : 'Needs a pick (auto-picked earliest for now)'}</p>
+          ${records
+            .map(
+              (rec) => `<div class="team-row">
+                <span>${matchSummaryLine(rec)} ${rec.recordId === row.approvedRecordId ? '<span class=\"badge green\">Approved</span>' : ''}</span>
+                <button class="btn secondary small" data-approve="${row.dupKey}" data-record="${rec.recordId}">${rec.recordId === row.approvedRecordId ? 'Keep' : 'Use This One'}</button>
+              </div>`
+            )
+            .join('')}
+        </div>`;
+      })
+      .join('');
+    area.querySelectorAll('[data-approve]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const dupKey = btn.dataset.approve;
+        const recordId = btn.dataset.record;
+        const row = (await Db.get('dupReviews', dupKey)) || { dupKey };
+        row.status = 'resolved';
+        row.approvedRecordId = recordId;
+        row.updatedAt = Utils.nowIso();
+        await Db.put('dupReviews', row);
+        const rows = await loadDupReviews();
+        renderDupReviews(rows);
+        App.toast('Duplicate review updated.');
+      });
+    });
+  }
+
+  async function listRecentBatches() {
+    const parts = await Db.getAll('partLog');
+    const byBatch = {};
+    parts.forEach((p) => {
+      if (!byBatch[p.batchId]) byBatch[p.batchId] = { batchId: p.batchId, scoutName: p.scoutName, parts: [], latest: p.savedAt };
+      byBatch[p.batchId].parts.push(p);
+      if (p.savedAt > byBatch[p.batchId].latest) byBatch[p.batchId].latest = p.savedAt;
+    });
+    return Object.values(byBatch).sort((a, b) => (b.latest || '').localeCompare(a.latest || ''));
+  }
+
+  function renderBatchesList(batches) {
+    const el = masterContainer.querySelector('#batches-list');
+    if (!el) return;
+    if (!batches.length) {
+      el.innerHTML = '<p class="muted">No batches imported yet.</p>';
+      return;
+    }
+    el.innerHTML = batches
+      .map((b) => {
+        const matchCount = new Set(b.parts.flatMap((p) => p.matchIds.map((m) => m.recordId))).size;
+        const pitCount = new Set(b.parts.flatMap((p) => p.pitIds.map((m) => m.recordId))).size;
+        return `<div class="team-row">
+          <span>${Utils.escapeHtml(b.scoutName)} — ${b.parts.length} part(s), ${matchCount} match(es), ${pitCount} pit report(s)</span>
+          <button class="btn amber small" data-receipt="${b.batchId}">Finish &amp; Show Receipt</button>
+        </div>`;
+      })
+      .join('');
+    el.querySelectorAll('[data-receipt]').forEach((btn) => {
+      btn.addEventListener('click', () => showReceipt(btn.dataset.receipt));
+    });
+  }
+
+  async function showReceipt(batchId) {
+    const receipt = await Transfer.buildReceipt(batchId);
+    const area = masterContainer.querySelector('#receipt-area');
+    if (!receipt) {
+      area.innerHTML = '<p class="muted">Nothing to show for that batch.</p>';
+      return;
+    }
+    area.innerHTML = `
+      <div class="card">
+        <h3>Receipt — ${receipt.matchCount} match(es), ${receipt.pitCount} pit report(s), ${receipt.partsReceived} of ${receipt.partsTotal} part(s)</h3>
+        <div class="qr-box"><div id="receipt-qr"></div></div>
+        <div class="field" style="margin-top:10px;"><label>Receipt Text</label><textarea readonly onclick="this.select()">${Utils.escapeHtml(receipt.text)}</textarea></div>
+      </div>`;
+    QR.renderTo(area.querySelector('#receipt-qr'), receipt.text, 6);
+    area.scrollIntoView({ behavior: 'smooth' });
+  }
+
+  // ---------- Backup ----------
+
+  async function renderBackup(container) {
+    const setup = App.requireSetup();
+    if (!setup) return;
+    container.innerHTML = `
+      <div class="card">
+        <h2>Export Event Backup</h2>
+        <p class="muted">Save everything on this Master — match records, pit reports, duplicate decisions, and strategy settings — to one file you can restore on another device.</p>
+        <button id="export-backup" class="btn">Export Event Backup</button>
+      </div>
+      <div class="card">
+        <h2>Restore Event Backup</h2>
+        <p class="muted">Use this when switching this event to a new Master device. This replaces this device's current records with the backup's.</p>
+        <input id="restore-file" type="file" accept="application/json,.json" />
+        <div id="restore-result" class="muted" style="margin-top:8px;"></div>
+      </div>`;
+    container.querySelector('#export-backup').addEventListener('click', async () => {
+      const json = await Transfer.exportBackup(setup);
+      Utils.downloadTextFile(`biobuzz-backup-${setup.teamNumber}-${setup.eventCode}-${new Date().toISOString().slice(0, 10)}.json`, json);
+    });
+    container.querySelector('#restore-file').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const resultEl = container.querySelector('#restore-result');
+      if (!confirm('This replaces this device\'s current match and pit records with the backup. Continue?')) {
+        e.target.value = '';
+        return;
+      }
+      try {
+        const text = await Utils.readFileAsText(file);
+        const res = await Transfer.restoreBackup(text);
+        resultEl.textContent = `Restored ${res.matchCount} match(es) and ${res.pitCount} pit report(s) for Team ${res.teamNumber}, event ${res.eventCode}. Check the Pick List before this device takes over.`;
+      } catch (err) {
+        resultEl.textContent = 'That file could not be read as a BIOBUZZ backup.';
+      }
+      e.target.value = '';
+    });
+  }
+
+  return { renderScout, renderMaster, renderBackup };
+})();

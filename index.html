@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <title>BIOBUZZ Scout</title>
+  <meta name="theme-color" content="#1b5e20" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div id="offline-banner" class="offline-banner hidden">No internet connection — that's expected, the app keeps working.</div>
+
+  <header id="app-header" class="app-header">
+    <div class="app-header-left">
+      <span class="app-title">BIOBUZZ Scout</span>
+      <span id="header-context" class="header-context"></span>
+    </div>
+    <button id="btn-settings" class="icon-button" aria-label="Device setup">&#9881;</button>
+  </header>
+
+  <nav id="app-nav" class="app-nav hidden"></nav>
+
+  <main id="app-main" class="app-main"></main>
+
+  <div id="modal-root"></div>
+
+  <script src="vendor/qrcode.js"></script>
+  <script src="vendor/jsQR.js"></script>
+  <script src="js/utils.js"></script>
+  <script src="js/db.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/model.js"></script>
+  <script src="js/scoring.js"></script>
+  <script src="js/qr.js"></script>
+  <script src="js/transfer.js"></script>
+  <script src="js/seed.js"></script>
+  <script src="js/ui-setup.js"></script>
+  <script src="js/ui-match.js"></script>
+  <script src="js/ui-pit.js"></script>
+  <script src="js/ui-sync.js"></script>
+  <script src="js/ui-dashboard.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

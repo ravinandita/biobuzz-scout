@@ -3,7 +3,7 @@
 window.QR = (function () {
   function renderTo(containerEl, text, cellSize) {
     containerEl.innerHTML = '';
-    const qr = qrcode(0, 'M');
+    const qr = qrcode(0, 'L');
     qr.addData(text, 'Byte');
     qr.make();
     containerEl.innerHTML = qr.createSvgTag({ cellSize: cellSize || 6, margin: 4 });
@@ -46,6 +46,15 @@ window.QR = (function () {
     }
     videoEl.srcObject = stream;
     await videoEl.play();
+    try {
+      const track = stream.getVideoTracks()[0];
+      const caps = track.getCapabilities ? track.getCapabilities() : {};
+      if (caps.focusMode && caps.focusMode.includes('continuous')) {
+        await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+      }
+    } catch (e) {
+      // Not all cameras/browsers support manual focus control — ignore.
+    }
     const ctx = canvasEl.getContext('2d', { willReadFrequently: true });
     let running = true;
 

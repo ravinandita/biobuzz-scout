@@ -30,11 +30,11 @@ window.QR = (function () {
   // decoded frame and onError(err) if the camera can't be opened.
   async function startScanner(videoEl, canvasEl, deviceId, onResult, onError) {
     let stream;
-    const hiRes = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+    const midRes = { width: { ideal: 1280 }, height: { ideal: 720 } };
     try {
       const constraints = deviceId
-        ? { video: Object.assign({ deviceId: { exact: deviceId } }, hiRes) }
-        : { video: Object.assign({ facingMode: { ideal: 'environment' } }, hiRes) };
+        ? { video: Object.assign({ deviceId: { exact: deviceId } }, midRes) }
+        : { video: Object.assign({ facingMode: { ideal: 'environment' } }, midRes) };
       stream = await navigator.mediaDevices.getUserMedia(constraints);
     } catch (e) {
       try {
@@ -46,15 +46,25 @@ window.QR = (function () {
     }
     videoEl.srcObject = stream;
     await videoEl.play();
-    try {
-      const track = stream.getVideoTracks()[0];
-      const caps = track.getCapabilities ? track.getCapabilities() : {};
-      if (caps.focusMode && caps.focusMode.includes('continuous')) {
-        await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+
+    // Some cameras accept a resolution request but then never deliver real
+    // frames (videoWidth stays 0). If that happens, drop the request and
+    // retry with whatever the camera's own default is.
+    await new Promise((r) => setTimeout(r, 800));
+    if (videoEl.videoWidth === 0) {
+      stream.getTracks().forEach((t) => t.stop());
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(
+          deviceId ? { video: { deviceId: { exact: deviceId } } } : { video: true }
+        );
+        videoEl.srcObject = stream;
+        await videoEl.play();
+      } catch (e2) {
+        onError(e2);
+        return { stop: () => {} };
       }
-    } catch (e) {
-      // Not all cameras/browsers support manual focus control — ignore.
     }
+
     const ctx = canvasEl.getContext('2d', { willReadFrequently: true });
     let running = true;
 

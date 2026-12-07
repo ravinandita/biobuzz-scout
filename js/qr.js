@@ -30,10 +30,11 @@ window.QR = (function () {
   // decoded frame and onError(err) if the camera can't be opened.
   async function startScanner(videoEl, canvasEl, deviceId, onResult, onError) {
     let stream;
+    const hiRes = { width: { ideal: 1920 }, height: { ideal: 1080 } };
     try {
       const constraints = deviceId
-        ? { video: { deviceId: { exact: deviceId } } }
-        : { video: { facingMode: { ideal: 'environment' } } };
+        ? { video: Object.assign({ deviceId: { exact: deviceId } }, hiRes) }
+        : { video: Object.assign({ facingMode: { ideal: 'environment' } }, hiRes) };
       stream = await navigator.mediaDevices.getUserMedia(constraints);
     } catch (e) {
       try {

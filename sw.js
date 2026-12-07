@@ -1,6 +1,6 @@
 // Offline cache. Bump CACHE_NAME any time you publish an update so devices
 // pick up the new files instead of an old cached copy.
-const CACHE_NAME = 'biobuzz-scout-v8';
+const CACHE_NAME = 'biobuzz-scout-v9';
 const PRECACHE_URLS = [
   './',
   'index.html',

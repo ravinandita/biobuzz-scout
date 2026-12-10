@@ -247,6 +247,7 @@ window.UiSync = (function () {
         <button id="start-scan" class="btn secondary">Scan Scout QR</button>
         <video id="scan-video" class="hidden" autoplay playsinline muted></video>
         <canvas id="scan-canvas" class="hidden"></canvas>
+        <div id="scan-status" class="scan-status hidden" role="status" aria-live="polite"></div>
         <div class="field" style="margin-top:10px;">
           <label for="paste-text">Paste Transfer Text</label>
           <textarea id="paste-text" placeholder="paste transfer text here"></textarea>
@@ -314,17 +315,44 @@ window.UiSync = (function () {
     const canvas = masterContainer.querySelector('#scan-canvas');
     const deviceId = masterContainer.querySelector('#camera-select').value || null;
     video.classList.remove('hidden');
+    setScanStatus('looking', 'Looking for a QR code…');
     if (activeScanner) activeScanner.stop();
     activeScanner = await QR.startScanner(video, canvas, deviceId, async (text) => {
       const now = Date.now();
       if (text === lastScanText && now - lastScanAt < 3000) return;
       lastScanText = text;
       lastScanAt = now;
-      await handleImportText(text, setup);
+      const result = await handleImportText(text, setup);
+      showScanResult(result);
     }, () => {
       App.toast('Could not open the camera. Use Open Transfer File or Paste Transfer Text instead.');
       video.classList.add('hidden');
+      setScanStatus(null);
     });
+  }
+
+  // The camera view fills most of the screen, so scan results are shown in a
+  // big box right under it instead of only in the small line further up.
+  function setScanStatus(kind, html) {
+    const el = masterContainer.querySelector('#scan-status');
+    if (!el) return;
+    if (!kind) {
+      el.className = 'scan-status hidden';
+      el.innerHTML = '';
+      return;
+    }
+    el.className = `scan-status ${kind}`;
+    el.innerHTML = html;
+  }
+
+  function showScanResult(result) {
+    if (result.error) {
+      setScanStatus('error', `&#10007; ${Utils.escapeHtml(result.message)}<div class="scan-status-sub">Fix that, then show the code again.</div>`);
+      return;
+    }
+    const remaining = result.type === 'r' || result.partIndex === result.partCount ? '' : '<div class="scan-status-sub">Show the next code.</div>';
+    const what = result.type === 'r' ? `Report from ${Utils.escapeHtml(result.scoutName)}` : `Part ${result.partIndex} of ${result.partCount}`;
+    setScanStatus('ok', `&#10003; ${what}: ${result.added} added${result.alreadyHere ? ` · ${result.alreadyHere} already here` : ''}${result.needsReview ? ` · ${result.needsReview} needs review` : ''}${remaining}`);
   }
 
   function importResultHtml(result, label) {
@@ -344,6 +372,7 @@ window.UiSync = (function () {
     const result = await Transfer.importPart(text, setup);
     resultEl.innerHTML = importResultHtml(result);
     if (!result.error) await refreshAfterImport();
+    return result;
   }
 
   async function refreshAfterImport() {

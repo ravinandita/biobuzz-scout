@@ -17,6 +17,16 @@ window.UiSync = (function () {
     return { matches, pit };
   }
 
+  async function allScoutRecords(setup) {
+    const matches = await Db.getAllByIndex('matches', 'scoutId', setup.scoutId);
+    const pit = (await Db.getAll('pit')).filter((r) => r.scoutId === setup.scoutId);
+    return { matches, pit };
+  }
+
+  function plural(count, word, pluralWord) {
+    return `${count} ${count === 1 ? word : pluralWord || word + 's'}`;
+  }
+
   async function renderScout(container) {
     scoutContainer = container;
     const setup = App.requireSetup();
@@ -26,26 +36,49 @@ window.UiSync = (function () {
       <div class="card">
         <h2>Send Your Records</h2>
         <div class="btn-row" style="margin-bottom:12px;">
-          <span class="badge amber">${matches.length} Unsynced Match${matches.length === 1 ? '' : 'es'} Ready</span>
-          <span class="badge amber">${pit.length} Pending Pit Report${pit.length === 1 ? '' : 's'}</span>
+          <span class="badge amber">${plural(matches.length, 'Match', 'Matches')} Not Sent Yet</span>
+          <span class="badge amber">${plural(pit.length, 'Pit Report')} Not Sent Yet</span>
         </div>
-        <button id="gen-batch" class="btn" ${matches.length + pit.length === 0 ? 'disabled' : ''}>Generate Batch QR Codes</button>
-        <p class="muted">Show the code to the Master's camera, or use Copy Text / Save File if scanning is hard.</p>
+        <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:12px;">
+          <input id="include-sent" type="checkbox" style="margin-top:3px;" />
+          <span>Also include records already marked Sent (use this to re-send everything)</span>
+        </label>
+        <button id="create-report" class="btn">Create Report</button>
+        <p class="muted">Puts your records into one file, saves it to this device's Downloads, then lets you email it to the Master.</p>
       </div>
-      <div id="batch-area"></div>
-      <div class="card">
-        <h2>Confirm Receipt</h2>
-        <p class="muted">After the Master finishes your batch, scan or paste its receipt here to mark your records Synced.</p>
-        <button id="scan-receipt-btn" class="btn secondary">Scan Receipt (camera)</button>
-        <video id="receipt-video" class="hidden" autoplay playsinline muted></video>
-        <canvas id="receipt-canvas" class="hidden"></canvas>
-        <div class="field" style="margin-top:10px;">
-          <label for="receipt-text">Or paste receipt text</label>
-          <textarea id="receipt-text" placeholder="paste the receipt text here"></textarea>
+      <div id="report-area"></div>
+      <details class="card">
+        <summary><strong>Send by QR code instead</strong></summary>
+        <div style="margin-top:12px;">
+          <button id="gen-batch" class="btn secondary" ${matches.length + pit.length === 0 ? 'disabled' : ''}>Generate Batch QR Codes</button>
+          <p class="muted">Show each code to the Master's camera, or use Copy Text / Save File if scanning is hard.</p>
+          <div id="batch-area"></div>
+          <h3>Confirm Receipt</h3>
+          <p class="muted">After the Master finishes your batch, scan or paste its receipt here to mark your records Sent.</p>
+          <button id="scan-receipt-btn" class="btn secondary">Scan Receipt (camera)</button>
+          <video id="receipt-video" class="hidden" autoplay playsinline muted></video>
+          <canvas id="receipt-canvas" class="hidden"></canvas>
+          <div class="field" style="margin-top:10px;">
+            <label for="receipt-text">Or paste receipt text</label>
+            <textarea id="receipt-text" placeholder="paste the receipt text here"></textarea>
+          </div>
+          <button id="apply-receipt-btn" class="btn secondary">Apply Receipt Text</button>
+          <div id="receipt-result" class="muted" style="margin-top:8px;"></div>
         </div>
-        <button id="apply-receipt-btn" class="btn secondary">Apply Receipt Text</button>
-        <div id="receipt-result" class="muted" style="margin-top:8px;"></div>
-      </div>`;
+      </details>`;
+
+    container.querySelector('#create-report').addEventListener('click', async () => {
+      const includeSent = container.querySelector('#include-sent').checked;
+      const records = includeSent ? await allScoutRecords(setup) : await pendingScoutRecords(setup);
+      if (records.matches.length + records.pit.length === 0) {
+        App.toast(includeSent ? 'There are no records on this device to send.' : 'Nothing new to send. Tick the box to re-send everything.');
+        return;
+      }
+      const report = await Transfer.buildReport(setup, records.matches, records.pit);
+      // Every report is saved locally first, so there's a copy even if the email never goes out.
+      Utils.downloadTextFile(report.filename, report.text, 'text/plain');
+      renderReportArea(setup, report, records.matches.length, records.pit.length);
+    });
 
     container.querySelector('#gen-batch').addEventListener('click', async () => {
       const { matches: m2, pit: p2 } = await pendingScoutRecords(setup);
@@ -59,6 +92,40 @@ window.UiSync = (function () {
     container.querySelector('#apply-receipt-btn').addEventListener('click', async () => {
       const text = container.querySelector('#receipt-text').value;
       await handleReceiptText(text, setup);
+    });
+  }
+
+  function renderReportArea(setup, report, matchCount, pitCount) {
+    const area = scoutContainer.querySelector('#report-area');
+    const countsText = `${plural(matchCount, 'match', 'matches')} and ${plural(pitCount, 'pit report')}`;
+    area.innerHTML = `
+      <div class="card" style="border-color:var(--ok);">
+        <h3>Report ready: ${countsText}</h3>
+        <p>Saved to this device's Downloads as<br/><strong>${Utils.escapeHtml(report.filename)}</strong></p>
+        <div class="btn-stack">
+          <button id="share-report" class="btn">Email / Share Report</button>
+          <button id="save-report-again" class="btn secondary">Save File Again</button>
+        </div>
+        <h3 style="margin-top:16px;">After you've sent it</h3>
+        <p class="muted">Check the file is in your Downloads and the email went out. Then mark these records as Sent: they stay on this device but won't be in your next report.</p>
+        <button id="mark-sent" class="btn amber">I've Sent It: Mark as Sent</button>
+      </div>`;
+    area.scrollIntoView({ behavior: 'smooth' });
+
+    area.querySelector('#share-report').addEventListener('click', async () => {
+      const message = `BIOBUZZ scouting report from ${setup.scoutName} (Team ${setup.teamNumber}, event ${setup.eventCode}): ${countsText}.`;
+      const outcome = await Utils.shareTextFile(report.filename, report.text, message);
+      if (outcome === 'unsupported' || outcome === 'failed') {
+        App.toast("This browser can't share files. Attach the file from your Downloads to an email instead.", 6000);
+      }
+    });
+    area.querySelector('#save-report-again').addEventListener('click', () => {
+      Utils.downloadTextFile(report.filename, report.text, 'text/plain');
+    });
+    area.querySelector('#mark-sent').addEventListener('click', async () => {
+      const applied = await Transfer.markReportSent(report);
+      App.toast(`Marked ${plural(applied.syncedCount, 'match', 'matches')} and ${plural(applied.pitSyncedCount, 'pit report')} as Sent.`);
+      await renderScout(scoutContainer);
     });
   }
 
@@ -153,24 +220,25 @@ window.UiSync = (function () {
     const banner = await App.sampleBannerHtml();
     container.innerHTML = banner + `
       <div class="card">
-        <h2>Import From a Scout</h2>
+        <h2>Import From Scouts</h2>
         <div class="field">
-          <label>Camera</label>
+          <label for="open-file">Open Report Files</label>
+          <input id="open-file" type="file" multiple accept="application/json,.json,.txt,text/plain" />
+          <div class="hint">Save each scout's emailed report, then pick them all here at once. Importing the same report twice is safe.</div>
+        </div>
+        <div id="import-result" class="muted"></div>
+        <div class="field" style="margin-top:14px;">
+          <label>Camera (for QR codes)</label>
           <select id="camera-select"><option value="">Choose a camera…</option></select>
         </div>
-        <button id="start-scan" class="btn">Scan Scout QR</button>
+        <button id="start-scan" class="btn secondary">Scan Scout QR</button>
         <video id="scan-video" class="hidden" autoplay playsinline muted></video>
         <canvas id="scan-canvas" class="hidden"></canvas>
         <div class="field" style="margin-top:10px;">
-          <label for="open-file">Open Transfer File</label>
-          <input id="open-file" type="file" accept="application/json,.json,.txt" />
-        </div>
-        <div class="field">
           <label for="paste-text">Paste Transfer Text</label>
           <textarea id="paste-text" placeholder="paste transfer text here"></textarea>
           <button id="paste-import" class="btn secondary small" style="margin-top:6px;">Import Pasted Text</button>
         </div>
-        <div id="import-result" class="muted"></div>
       </div>
 
       <div class="card">
@@ -179,8 +247,8 @@ window.UiSync = (function () {
       </div>
 
       <div class="card">
-        <h2>Finish a Batch &amp; Show Receipt</h2>
-        <div id="batches-list">${recentBatches.length ? '' : '<p class="muted">No batches imported yet.</p>'}</div>
+        <h2>Imported Reports &amp; QR Batches</h2>
+        <div id="batches-list">${recentBatches.length ? '' : '<p class="muted">Nothing imported yet.</p>'}</div>
       </div>
       <div id="receipt-area"></div>`;
 
@@ -204,10 +272,22 @@ window.UiSync = (function () {
 
     container.querySelector('#start-scan').addEventListener('click', () => startMasterScanner(setup));
     container.querySelector('#open-file').addEventListener('change', async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const text = await Utils.readFileAsText(file);
-      await handleImportText(text, setup);
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      const resultEl = masterContainer.querySelector('#import-result');
+      resultEl.innerHTML = `Importing ${plural(files.length, 'file')}…`;
+      const lines = [];
+      for (const file of files) {
+        let result;
+        try {
+          result = await Transfer.importPart(await Utils.readFileAsText(file), setup);
+        } catch (err) {
+          result = { error: 'read', message: "This file couldn't be read." };
+        }
+        lines.push(importResultHtml(result, file.name));
+      }
+      resultEl.innerHTML = lines.join('');
+      await refreshAfterImport();
       e.target.value = '';
     });
     container.querySelector('#paste-import').addEventListener('click', async () => {
@@ -234,14 +314,26 @@ window.UiSync = (function () {
     });
   }
 
+  function importResultHtml(result, label) {
+    const prefix = label ? `<strong>${Utils.escapeHtml(label)}</strong><br/>` : '';
+    if (result.error) {
+      return `<div style="color:#c62828;margin-bottom:8px;">${prefix}${Utils.escapeHtml(result.message)}</div>`;
+    }
+    const what =
+      result.type === 'r'
+        ? `Report from ${Utils.escapeHtml(result.scoutName)} (${plural(result.matchCount, 'match', 'matches')}, ${plural(result.pitCount, 'pit report')})`
+        : `Part ${result.partIndex} of ${result.partCount}`;
+    return `<div style="color:#2e7d32;margin-bottom:8px;">${prefix}${what}: ${result.added} added · ${result.updated} updated · ${result.alreadyHere} already here · ${result.needsReview} needs review.</div>`;
+  }
+
   async function handleImportText(text, setup) {
     const resultEl = masterContainer.querySelector('#import-result');
     const result = await Transfer.importPart(text, setup);
-    if (result.error) {
-      resultEl.innerHTML = `<span style="color:#c62828;">${Utils.escapeHtml(result.message)}</span>`;
-      return;
-    }
-    resultEl.innerHTML = `<span style="color:#2e7d32;">Part ${result.partIndex} of ${result.partCount}: ${result.added} added · ${result.updated} updated · ${result.alreadyHere} already here · ${result.needsReview} needs review.</span>`;
+    resultEl.innerHTML = importResultHtml(result);
+    if (!result.error) await refreshAfterImport();
+  }
+
+  async function refreshAfterImport() {
     const dupReviewRows = await loadDupReviews();
     renderDupReviews(dupReviewRows);
     const batches = await listRecentBatches();
@@ -320,15 +412,22 @@ window.UiSync = (function () {
     const el = masterContainer.querySelector('#batches-list');
     if (!el) return;
     if (!batches.length) {
-      el.innerHTML = '<p class="muted">No batches imported yet.</p>';
+      el.innerHTML = '<p class="muted">Nothing imported yet.</p>';
       return;
     }
     el.innerHTML = batches
       .map((b) => {
         const matchCount = new Set(b.parts.flatMap((p) => p.matchIds.map((m) => m.recordId))).size;
         const pitCount = new Set(b.parts.flatMap((p) => p.pitIds.map((m) => m.recordId))).size;
+        // Report files are confirmed by the scout, so they need no receipt.
+        if (b.parts.some((p) => p.kind === 'report')) {
+          return `<div class="team-row">
+            <span>${Utils.escapeHtml(b.scoutName)} — report file, ${matchCount} match(es), ${pitCount} pit report(s)</span>
+            <span class="badge green">Imported</span>
+          </div>`;
+        }
         return `<div class="team-row">
-          <span>${Utils.escapeHtml(b.scoutName)} — ${b.parts.length} part(s), ${matchCount} match(es), ${pitCount} pit report(s)</span>
+          <span>${Utils.escapeHtml(b.scoutName)} — ${b.parts.length} QR part(s), ${matchCount} match(es), ${pitCount} pit report(s)</span>
           <button class="btn amber small" data-receipt="${b.batchId}">Finish &amp; Show Receipt</button>
         </div>`;
       })

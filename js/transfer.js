@@ -50,6 +50,52 @@ window.Transfer = (function () {
     return { batchId, parts };
   }
 
+  // One file holding every record the scout chose to send, however many. It
+  // uses the same payload as a QR part (type 'r', part 1 of 1), so the Master
+  // runs the same team/event/PIN checks and duplicate handling on it.
+  async function buildReport(setup, matches, pits) {
+    const batchId = Utils.uuid();
+    const chk = await Utils.pinCheckValue(setup.teamNumber, setup.eventCode, setup.teamPin, batchId);
+    const payload = {
+      k: MAGIC,
+      v: 1,
+      tn: setup.teamNumber,
+      ec: setup.eventCode,
+      chk,
+      bi: batchId,
+      si: setup.scoutId,
+      sn: setup.scoutName,
+      pi: 1,
+      pc: 1,
+      ty: 'r',
+      ms: matches.map(Model.packMatch),
+      ps: pits.map(Model.packPit),
+    };
+    return {
+      batchId,
+      text: JSON.stringify(payload),
+      filename: reportFilename(setup),
+      matchItems: matches.map((m) => ({ recordId: m.recordId, version: m.version || 1 })),
+      pitItems: pits.map((p) => ({ recordId: p.recordId, version: p.version || 1 })),
+    };
+  }
+
+  // .txt rather than .json: Android's share sheet refuses .json files, and the
+  // Master's file picker already accepts .txt.
+  function reportFilename(setup) {
+    const safe = (value) => String(value || '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'x';
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+    return `biobuzz-report-${safe(setup.teamNumber)}-${safe(setup.eventCode)}-${safe(setup.scoutName)}-${stamp}.txt`;
+  }
+
+  // Scout side: marks the records in a report as Sent, at the version that went
+  // into the report. A record edited after the report stays pending.
+  async function markReportSent(report) {
+    return applyReceipt({ items: report.matchItems, pitItems: report.pitItems });
+  }
+
   function parsePayload(text) {
     let obj;
     try {
@@ -122,7 +168,8 @@ window.Transfer = (function () {
     const matchIds = [];
     const pitIds = [];
 
-    if (obj.ty === 'm' && Array.isArray(obj.ms)) {
+    // A QR part carries matches or pit reports; a report file carries both.
+    if (Array.isArray(obj.ms)) {
       for (const packed of obj.ms) {
         const incoming = Model.unpackMatch(packed);
         const existing = await Db.get('matches', incoming.recordId);
@@ -144,7 +191,8 @@ window.Transfer = (function () {
         }
         matchIds.push({ recordId: incoming.recordId, version: finalVersion });
       }
-    } else if (obj.ty === 'p' && Array.isArray(obj.ps)) {
+    }
+    if (Array.isArray(obj.ps)) {
       for (const packed of obj.ps) {
         const incoming = Model.unpackPit(packed);
         const existing = await Db.get('pit', incoming.recordId);
@@ -170,6 +218,7 @@ window.Transfer = (function () {
       partCount: obj.pc,
       scoutId: obj.si,
       scoutName: obj.sn,
+      kind: obj.ty === 'r' ? 'report' : 'qr',
       savedAt: Utils.nowIso(),
       matchIds,
       pitIds,
@@ -178,6 +227,9 @@ window.Transfer = (function () {
     return {
       ok: true,
       repeat: !!already,
+      scoutName: obj.sn,
+      matchCount: matchIds.length,
+      pitCount: pitIds.length,
       added,
       updated,
       alreadyHere,
@@ -330,6 +382,8 @@ window.Transfer = (function () {
   return {
     isPending,
     buildBatchParts,
+    buildReport,
+    markReportSent,
     importPart,
     buildReceipt,
     parseReceipt,

@@ -30,7 +30,7 @@ python -m http.server 8420
 
 - **Match Scouting** — one entry per robot per match: Auto (LEAVE, PARK, HIVE tips), TeleOp (POLLEN/NECTAR made, HIVE tips), Endgame (FLOWER placements, Final PARK), and a quick post-match recap.
 - **Pit Scouting** — a structured interview with quick-choice answers and a notes box.
-- **QR Sync Hub** — Scout devices batch up to 5 matches per QR code (or pit reports), Masters scan/import with camera, file, or pasted text, and issue a receipt the Scout can scan back to mark records Synced.
+- **Send Data / Sync Hub** — Scouts create one report file with all their records and email it via the phone's Share menu, then mark it Sent. The Master imports many report files at once. QR codes (up to 5 matches each) with a scan-back receipt remain as a no-Wi-Fi backup.
 - **Strategy Dashboard** — Team Analysis (phase averages, reliability, Typical/Low Match) and an Alliance Pick List (weighted scouting score, adjustable Auto/TeleOp/Endgame weights, grouping, manual order, Preferred/Backup/Review/Unavailable status).
 - **Backups** — export/restore the whole event (matches, pit reports, duplicate decisions, strategy settings) as one file, for switching Master devices.
 

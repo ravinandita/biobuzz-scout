@@ -8,10 +8,10 @@ window.App = (function () {
   const SCOUT_TABS = [
     { id: 'match', label: 'Match', render: UiMatch.render },
     { id: 'pit', label: 'Pit Scouting', render: UiPit.render },
-    { id: 'sync', label: 'QR Sync', render: UiSync.renderScout },
+    { id: 'sync', label: 'Send Data', render: UiSync.renderScout },
   ];
   const MASTER_TABS = [
-    { id: 'sync', label: 'QR Sync Hub', render: UiSync.renderMaster },
+    { id: 'sync', label: 'Sync Hub', render: UiSync.renderMaster },
     { id: 'analysis', label: 'Team Analysis', render: UiDashboard.renderAnalysis },
     { id: 'picklist', label: 'Pick List', render: UiDashboard.renderPickList },
     { id: 'backup', label: 'Backup', render: UiSync.renderBackup },

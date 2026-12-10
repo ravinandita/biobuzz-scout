@@ -23,24 +23,39 @@
 
 Open the **Pit Scouting** tab, enter the team number you're interviewing, and go through the questions in order. Mark **"Seen in pit"** only for things you actually watched (like the placement mechanism) — everything else is automatically labeled Team Reported.
 
-## Sending your records to the Master (do this every time you visit the pit)
+## Sending your records to the Master
+
+### Main way: email a report (whenever you have Wi-Fi, e.g. end of day)
 
 **On your Scout device:**
-1. Open **QR Sync**, tap **Generate Batch QR Codes**.
-2. If you see more than one part ("Part 1 of 2", etc.), show each one to the Master's camera in turn — order doesn't matter, and the Master will tell you if one got missed.
-3. If scanning is slow (bright light, glare), use **Copy Transfer Text** or **Save Transfer File** instead and hand it over that way (AirDrop, a flash drive, a cable — whatever's handy with no venue Wi-Fi).
+1. Open **Send Data**, tap **Create Report**. One file with all your unsent matches and pit reports is saved to your Downloads.
+2. Tap **Email / Share Report**, pick your email app, and send it to the Master's address. No Wi-Fi? Gmail keeps it in the Outbox and sends it later.
+3. Once it's sent, tap **I've Sent It: Mark as Sent**. Those records stay on your device but won't be in your next report.
+4. Need to re-send everything (e.g. an email got lost)? Tick **Also include records already marked Sent** before tapping Create Report.
 
 **On the Master:**
-1. Scan each part (or import the file/text). You'll see a running result like "3 added · 1 already here · 1 needs review" after each part.
-2. Once you've gotten everything from that scout, tap **Finish Batch & Show Receipt** under their name.
+1. Save each scout's report attachment from email.
+2. Open **Sync Hub** → **Open Report Files**, and select all the reports at once. Each file shows its own result, like "Report from Amit (6 matches, 2 pit reports): 8 added". Red lines mean that file was refused; read the reason (usually a different Event Code).
+3. Importing the same report twice is safe; it just says "already here".
+
+### Backup way: QR codes (no Wi-Fi at all)
+
+**On your Scout device:**
+1. Open **Send Data** → **Send by QR code instead** → **Generate Batch QR Codes**.
+2. If you see more than one part ("Part 1 of 2", etc.), show each one to the Master's camera in turn. Each code holds up to 5 matches.
+3. If scanning is slow (bright light, glare), use **Copy Transfer Text** or **Save Transfer File** instead.
+
+**On the Master:**
+1. Scan each part (or import the file/text). You'll see a result like "3 added · 1 already here · 1 needs review" after each part.
+2. Once you've gotten everything from that scout, tap **Finish & Show Receipt** under their name.
 
 **Back on your Scout device:**
-1. Open **QR Sync** → **Scan Receipt** (or paste the receipt text).
-2. Your records that the Master confirmed flip to **Synced**. Anything not covered by the receipt (missed a part, or you edited it after sending) stays **Pending** — just send it again next time.
+1. Open **Send Data** → **Send by QR code instead** → **Scan Receipt** (or paste the receipt text).
+2. Records the Master confirmed are marked Sent. Anything not covered (missed a part, or you edited it after sending) stays unsent; send it again next time.
 
 ## Moving a transfer file with no venue Wi-Fi
 
-If camera scanning isn't working and the devices aren't on the same network, use **Save Transfer File** on the Scout device, then get that file onto the Master however you normally move files between these two devices — a USB cable, a shared flash drive, Bluetooth/AirDrop, or a messaging app that lets you send files. On the Master, use **Open Transfer File** and pick it.
+If camera scanning isn't working and the devices aren't on the same network, use **Save Transfer File** on the Scout device, then get that file onto the Master however you normally move files between these two devices — a USB cable, a shared flash drive, Bluetooth/AirDrop, or a messaging app that lets you send files. On the Master, use **Open Report Files** and pick it.
 
 ## Duplicate observations
 

@@ -57,8 +57,22 @@ window.Utils = (function () {
       .replace(/"/g, '&quot;');
   }
 
-  function downloadTextFile(filename, text) {
-    const blob = new Blob([text], { type: 'application/json' });
+  // Opens the phone's Share menu (Gmail, Drive, etc.) with the file attached.
+  // Returns 'shared', 'cancelled', 'unsupported' or 'failed' so the caller can
+  // fall back to the saved Downloads copy.
+  async function shareTextFile(filename, text, message) {
+    const file = new File([text], filename, { type: 'text/plain' });
+    if (!navigator.canShare || !navigator.canShare({ files: [file] })) return 'unsupported';
+    try {
+      await navigator.share({ files: [file], title: filename, text: message });
+      return 'shared';
+    } catch (e) {
+      return e && e.name === 'AbortError' ? 'cancelled' : 'failed';
+    }
+  }
+
+  function downloadTextFile(filename, text, mimeType) {
+    const blob = new Blob([text], { type: mimeType || 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -88,6 +102,7 @@ window.Utils = (function () {
     debounce,
     escapeHtml,
     downloadTextFile,
+    shareTextFile,
     readFileAsText,
   };
 })();

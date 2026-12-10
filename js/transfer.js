@@ -286,6 +286,33 @@ window.Transfer = (function () {
     );
   }
 
+  function backupFilename(setup) {
+    return `biobuzz-backup-${setup.teamNumber}-${setup.eventCode}-${new Date().toISOString().slice(0, 10)}.json`;
+  }
+
+  async function scoutingDataSummary() {
+    const [matches, pit] = await Promise.all([Db.getAll('matches'), Db.getAll('pit')]);
+    return {
+      matchCount: matches.length,
+      pitCount: pit.length,
+      unsyncedCount: matches.filter(isPending).length + pit.filter(isPending).length,
+    };
+  }
+
+  // Wipes every event's records, not just the current one, because the pick
+  // list doesn't filter by event and old test data would otherwise leak in.
+  // Strategy weights and pick gap are kept on purpose; the pick list order is
+  // per-event team data, so it goes too.
+  async function clearAllScoutingData() {
+    await Db.clearStore('matches');
+    await Db.clearStore('pit');
+    await Db.clearStore('dupReviews');
+    await Db.clearStore('partLog');
+    await Db.del('meta', 'pickList');
+    State.clearDraft('match');
+    State.clearDraft('pit');
+  }
+
   async function restoreBackup(text) {
     const obj = JSON.parse(text);
     if (!obj || obj.k !== 'biobuzz-backup') throw new Error('Not a BIOBUZZ backup file.');
@@ -309,6 +336,9 @@ window.Transfer = (function () {
     applyReceipt,
     resolveDupReview,
     exportBackup,
+    backupFilename,
+    scoutingDataSummary,
+    clearAllScoutingData,
     restoreBackup,
   };
 })();

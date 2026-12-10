@@ -80,6 +80,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--green); bor
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
 .btn-row .btn { flex: 1 1 140px; }
+.btn-stack { display: flex; flex-direction: column; gap: 10px; }
 
 .toggle-group { display: flex; gap: 8px; }
 .toggle-group button {

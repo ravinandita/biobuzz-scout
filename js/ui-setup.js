@@ -96,6 +96,7 @@ window.UiSetup = (function () {
           </div>
           <h3>Danger zone</h3>
           <button id="cm-clear-sample" class="btn amber small">Clear Sample Data</button>
+          <button id="cm-clear-all" class="btn danger small" style="margin-top:8px;">Clear All Scouting Data</button>
           <button id="cm-reset" class="btn danger small" style="margin-top:8px;">Start Over on This Device</button>
         </div>
       </div>`;
@@ -113,12 +114,82 @@ window.UiSetup = (function () {
       root.innerHTML = '';
       onDone('saved');
     });
+    document.getElementById('cm-clear-all').addEventListener('click', () => {
+      renderClearAllConfirm(onDone);
+    });
     document.getElementById('cm-reset').addEventListener('click', () => {
       if (!confirm('This clears this device\'s setup (not your saved match/pit records). Continue?')) return;
       State.resetDevice();
       root.innerHTML = '';
       onDone('reset');
     });
+  }
+
+  function showModal(innerHtml) {
+    const root = document.getElementById('modal-root');
+    root.innerHTML = `<div class="modal-overlay"><div class="modal-box">${innerHtml}</div></div>`;
+    return root;
+  }
+
+  async function renderClearAllConfirm(onDone) {
+    const setup = State.getSetup();
+    const summary = await Transfer.scoutingDataSummary();
+    const total = summary.matchCount + summary.pitCount;
+    if (total === 0) {
+      const root = showModal(`
+        <h2>Nothing to clear</h2>
+        <p>There are no match entries or pit reports on this device.</p>
+        <div class="btn-row"><button id="ca-close" class="btn secondary">Close</button></div>`);
+      root.querySelector('#ca-close').addEventListener('click', () => (root.innerHTML = ''));
+      return;
+    }
+    // Unsynced records only matter on a Scout: once deleted there, the Master
+    // never gets them. On a Master, imported records aren't "pending" anywhere.
+    const unsyncedWarning =
+      setup.role === 'scout' && summary.unsyncedCount > 0
+        ? `<p style="color:var(--danger);font-weight:700;">&#9888; ${summary.unsyncedCount} record(s) have NOT been synced to the Master yet. They will be lost.</p>`
+        : '';
+    const root = showModal(`
+      <h2>Delete all scouting data on this device?</h2>
+      <p>This will delete <strong>${summary.matchCount} match ${summary.matchCount === 1 ? 'entry' : 'entries'}</strong>
+        and <strong>${summary.pitCount} pit report${summary.pitCount === 1 ? '' : 's'}</strong> from every event,
+        plus duplicate decisions, the import log, and the pick list order. This can't be undone.</p>
+      ${unsyncedWarning}
+      <p class="muted">Kept: device setup (team, event, role, PIN) and strategy settings.</p>
+      <div class="btn-stack">
+        <button id="ca-export" class="btn">Export Backup, then Delete</button>
+        <button id="ca-delete" class="btn danger">Delete Without Backup</button>
+        <button id="ca-cancel" class="btn secondary">Cancel</button>
+      </div>`);
+    root.querySelector('#ca-cancel').addEventListener('click', () => (root.innerHTML = ''));
+    root.querySelector('#ca-delete').addEventListener('click', () => finishClearAll(onDone));
+    root.querySelector('#ca-export').addEventListener('click', () => exportThenAskToDelete(onDone));
+  }
+
+  async function exportThenAskToDelete(onDone) {
+    const setup = State.getSetup();
+    const filename = Transfer.backupFilename(setup);
+    Utils.downloadTextFile(filename, await Transfer.exportBackup(setup));
+    // A download can fail silently or be cancelled on a tablet, and the page
+    // can't detect that, so the person confirms before anything is deleted.
+    const root = showModal(`
+      <h2>Did the backup file save?</h2>
+      <p>Check your Downloads for <strong>${Utils.escapeHtml(filename)}</strong> before deleting.</p>
+      <div class="btn-stack">
+        <button id="ca-yes" class="btn danger">Yes, Delete Now</button>
+        <button id="ca-retry" class="btn secondary">Export Again</button>
+        <button id="ca-no" class="btn secondary">No, Don't Delete</button>
+      </div>`);
+    root.querySelector('#ca-yes').addEventListener('click', () => finishClearAll(onDone));
+    root.querySelector('#ca-retry').addEventListener('click', () => exportThenAskToDelete(onDone));
+    root.querySelector('#ca-no').addEventListener('click', () => (root.innerHTML = ''));
+  }
+
+  async function finishClearAll(onDone) {
+    await Transfer.clearAllScoutingData();
+    document.getElementById('modal-root').innerHTML = '';
+    App.toast('All scouting data cleared.');
+    onDone('saved');
   }
 
   return { render, renderChangeModal };

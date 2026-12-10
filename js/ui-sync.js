@@ -374,7 +374,7 @@ window.UiSync = (function () {
       </div>`;
     container.querySelector('#export-backup').addEventListener('click', async () => {
       const json = await Transfer.exportBackup(setup);
-      Utils.downloadTextFile(`biobuzz-backup-${setup.teamNumber}-${setup.eventCode}-${new Date().toISOString().slice(0, 10)}.json`, json);
+      Utils.downloadTextFile(Transfer.backupFilename(setup), json);
     });
     container.querySelector('#restore-file').addEventListener('change', async (e) => {
       const file = e.target.files[0];

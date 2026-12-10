@@ -3,7 +3,7 @@
 window.Transfer = (function () {
   const MAGIC = 'biobuzz';
   const RECEIPT_MAGIC = 'biobuzz-receipt';
-  const MAX_MATCHES_PER_PART = 1;
+  const MAX_MATCHES_PER_PART = 5;
   const MAX_PITS_PER_PART = 1;
 
   function isPending(rec) {

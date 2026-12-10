@@ -7,10 +7,18 @@ window.UiMatch = (function () {
 
   const YN = [['yes', 'Yes', 'yes'], ['no', 'No', 'no'], ['?', "Can't tell", 'unk']];
 
-  function toggleGroupHtml(field, value) {
-    return `<div class="toggle-group" data-field="${field}">${YN.map(
-      ([v, label, cls]) =>
-        `<button type="button" data-value="${v}" class="${value === v ? 'selected ' + cls : ''}">${label}</button>`
+  // For questions where "Yes" is bad (e.g. Major Downtime), the colours flip:
+  // Yes shows red and No shows green. The saved value is still yes/no.
+  function toggleColorClass(value, yesIsBad) {
+    if (value === 'yes') return yesIsBad ? 'no' : 'yes';
+    if (value === 'no') return yesIsBad ? 'yes' : 'no';
+    return 'unk';
+  }
+
+  function toggleGroupHtml(field, value, yesIsBad) {
+    return `<div class="toggle-group" data-field="${field}"${yesIsBad ? ' data-yes-is-bad="1"' : ''}>${YN.map(
+      ([v, label]) =>
+        `<button type="button" data-value="${v}" class="${value === v ? 'selected ' + toggleColorClass(v, yesIsBad) : ''}">${label}</button>`
     ).join('')}</div>`;
   }
 
@@ -121,7 +129,7 @@ window.UiMatch = (function () {
       <h2>Quick Post-Match Recap</h2>
       <div class="field">
         <label>Major Downtime (~15s+ unable to play)</label>
-        ${toggleGroupHtml('majorDowntime', d.majorDowntime)}
+        ${toggleGroupHtml('majorDowntime', d.majorDowntime, true)}
       </div>
       <div class="field">
         <label>Quick tags</label>
@@ -182,7 +190,7 @@ window.UiMatch = (function () {
           saveDraft();
           group.querySelectorAll('button').forEach((b) => {
             const sel = draft[field] === b.dataset.value;
-            b.className = sel ? 'selected ' + (b.dataset.value === 'yes' ? 'yes' : b.dataset.value === 'no' ? 'no' : 'unk') : '';
+            b.className = sel ? 'selected ' + toggleColorClass(b.dataset.value, group.dataset.yesIsBad === '1') : '';
           });
         });
       });

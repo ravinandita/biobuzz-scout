@@ -11,6 +11,21 @@ window.UiPit = (function () {
       .join('')}</div>`;
   }
 
+  // Multi-select answers are saved as one comma-joined string ("Keep launching,
+  // PARK") so older reports, transfers and the dashboard keep working unchanged.
+  const MULTI_SEPARATOR = ', ';
+
+  function multiValues(field) {
+    return (draft[field] || '').split(MULTI_SEPARATOR).filter(Boolean);
+  }
+
+  function multiChips(field, options) {
+    const chosen = multiValues(field);
+    return `<div class="toggle-group neutral" data-multi="${field}">${options
+      .map((o) => `<button type="button" class="${chosen.includes(o) ? 'selected' : ''}" data-val="${Utils.escapeHtml(o)}">${o}</button>`)
+      .join('')}</div>`;
+  }
+
   function boolChip(field, label) {
     return `<span class="chip ${draft[field] ? 'selected' : ''}" data-chip="${field}">${label}</span>`;
   }
@@ -68,13 +83,13 @@ window.UiPit = (function () {
 
     <div class="card">
       <h2>What do you do in the final 60 seconds?</h2>
-      <div class="field">${quickChips('endgamePlan', ['Keep launching', 'Place NECTAR in FLOWERS', 'PARK', 'Other role'])}</div>
+      <div class="field"><div class="hint" style="margin-bottom:6px;">Pick all that apply</div>${multiChips('endgamePlan', ['Keep launching', 'Place NECTAR in FLOWERS', 'PARK', 'Other role'])}</div>
       <div class="field mb-0 chip-row">${boolChip('placementMechanismSeen', 'Saw the placement mechanism (Seen in pit)')}</div>
     </div>
 
     <div class="card">
-      <h2>What's your strongest role?</h2>
-      <div class="field mb-0">${quickChips('strongestRole', ['Launcher', 'FLOWER specialist', 'Flexible partner', 'Other'])}</div>
+      <h2>What are your strongest roles?</h2>
+      <div class="field mb-0"><div class="hint" style="margin-bottom:6px;">Pick all that apply</div>${multiChips('strongestRole', ['Launcher', 'FLOWER specialist', 'Flexible partner', 'Other'])}</div>
     </div>
 
     <div class="card">
@@ -100,6 +115,22 @@ window.UiPit = (function () {
   }
 
   function wireQuick() {
+    container.querySelectorAll('[data-multi]').forEach((group) => {
+      const field = group.dataset.multi;
+      const options = Array.from(group.querySelectorAll('button')).map((b) => b.dataset.val);
+      group.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const chosen = new Set(multiValues(field));
+          if (chosen.has(btn.dataset.val)) chosen.delete(btn.dataset.val);
+          else chosen.add(btn.dataset.val);
+          // Keep the on-screen order so the saved text reads the same every time.
+          draft[field] = options.filter((o) => chosen.has(o)).join(MULTI_SEPARATOR);
+          group.querySelectorAll('button').forEach((b) => b.classList.toggle('selected', chosen.has(b.dataset.val)));
+          State.saveDraft(draft, 'pit');
+        });
+      });
+    });
+
     container.querySelectorAll('[data-quick]').forEach((group) => {
       const field = group.dataset.quick;
       group.querySelectorAll('button').forEach((btn) => {

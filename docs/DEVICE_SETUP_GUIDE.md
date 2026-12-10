@@ -39,7 +39,7 @@ If this event has more than one division sharing match numbers, enter a short di
 
 ## Practice runs before the real event
 
-Use a different **Event Code**, like `PRACTICE`, for any rehearsal. That keeps practice data completely separate from the real tournament. Switch the Event Code back (gear icon) before States.
+Use a different **Event Code**, like `PRACTICE`, for any rehearsal. That keeps practice data separate from the real tournament. Switch the Event Code back (gear icon) before States, and choose **Different event: leave them** when asked, so practice records stay under `PRACTICE`. If you just mistyped a code, change it the same way and choose **Fix a typo: move them**.
 
 ## Camera access (Master devices, and any device scanning a receipt)
 

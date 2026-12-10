@@ -365,6 +365,56 @@ window.Transfer = (function () {
     State.clearDraft('pit');
   }
 
+  async function countRecordsForEvent(eventCode) {
+    const [matches, pit] = await Promise.all([Db.getAll('matches'), Db.getAll('pit')]);
+    return matches.filter((r) => r.eventCode === eventCode).length + pit.filter((r) => r.eventCode === eventCode).length;
+  }
+
+  // Fixes a mistyped event code: moves every record (and open draft) saved
+  // under the old code to the new one. Versions go up so the records count as
+  // not sent yet, and the Master gets the corrected code on the next send.
+  async function changeEventCode(oldCode, newCode) {
+    const now = Utils.nowIso();
+    let moved = 0;
+    const touchedDupKeys = [];
+    for (const rec of await Db.getAll('matches')) {
+      if (rec.eventCode !== oldCode) continue;
+      const oldDupKey = rec.dupKey;
+      rec.eventCode = newCode;
+      rec.dupKey = Model.dupKey(newCode, rec.division, rec.match, rec.scoutedRobot);
+      rec.version = (rec.version || 1) + 1;
+      rec.updatedAt = now;
+      await Db.put('matches', rec);
+      touchedDupKeys.push({ oldDupKey, newDupKey: rec.dupKey });
+      moved++;
+    }
+    for (const rec of await Db.getAll('pit')) {
+      if (rec.eventCode !== oldCode) continue;
+      rec.eventCode = newCode;
+      rec.version = (rec.version || 1) + 1;
+      rec.updatedAt = now;
+      await Db.put('pit', rec);
+      moved++;
+    }
+    // Carry any duplicate-review decision over to its new key, then recheck.
+    for (const { oldDupKey, newDupKey } of touchedDupKeys) {
+      const oldRow = await Db.get('dupReviews', oldDupKey);
+      if (oldRow) {
+        await Db.del('dupReviews', oldDupKey);
+        await Db.put('dupReviews', Object.assign({}, oldRow, { dupKey: newDupKey }));
+      }
+      await resolveDupReview(newDupKey);
+    }
+    ['match', 'pit'].forEach((type) => {
+      const draft = State.getDraft(type);
+      if (!draft || draft.eventCode !== oldCode) return;
+      draft.eventCode = newCode;
+      if (type === 'match') draft.dupKey = Model.dupKey(newCode, draft.division, draft.match, draft.scoutedRobot);
+      State.saveDraft(draft, type);
+    });
+    return { moved };
+  }
+
   async function restoreBackup(text) {
     const obj = JSON.parse(text);
     if (!obj || obj.k !== 'biobuzz-backup') throw new Error('Not a BIOBUZZ backup file.');
@@ -393,6 +443,8 @@ window.Transfer = (function () {
     backupFilename,
     scoutingDataSummary,
     clearAllScoutingData,
+    countRecordsForEvent,
+    changeEventCode,
     restoreBackup,
   };
 })();

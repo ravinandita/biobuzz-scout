@@ -89,7 +89,12 @@ window.UiSetup = (function () {
             <label>Division (for events with more than one)</label>
             <input id="cm-division" type="text" value="${Utils.escapeHtml(setup.division === 'none' ? '' : setup.division)}" placeholder="leave blank if there's only one division" />
           </div>
-          <p class="muted">Team ${Utils.escapeHtml(setup.teamNumber)} · Event ${Utils.escapeHtml(setup.eventCode)} · Role: ${setup.role}</p>
+          <div class="field">
+            <label>Event Code</label>
+            <input id="cm-event" type="text" value="${Utils.escapeHtml(setup.eventCode)}" />
+            <div class="hint">Must match the Master exactly (capitals too). If records are saved under the old code, you'll be asked whether to move them.</div>
+          </div>
+          <p class="muted">Team ${Utils.escapeHtml(setup.teamNumber)} · Role: ${setup.role}</p>
           <div class="btn-row">
             <button id="cm-save" class="btn">Save</button>
             <button id="cm-cancel" class="btn secondary">Cancel</button>
@@ -103,11 +108,23 @@ window.UiSetup = (function () {
     document.getElementById('cm-cancel').addEventListener('click', () => {
       root.innerHTML = '';
     });
-    document.getElementById('cm-save').addEventListener('click', () => {
+    document.getElementById('cm-save').addEventListener('click', async () => {
       const division = document.getElementById('cm-division').value.trim() || 'none';
-      State.updateSetup({ scoutName: document.getElementById('cm-name').value.trim() || setup.scoutName, division });
-      root.innerHTML = '';
-      onDone('saved');
+      const oldCode = setup.eventCode;
+      const newCode = document.getElementById('cm-event').value.trim() || oldCode;
+      const scoutName = document.getElementById('cm-name').value.trim() || setup.scoutName;
+      const finish = () => {
+        State.updateSetup({ scoutName, division, eventCode: newCode });
+        root.innerHTML = '';
+        onDone('saved');
+      };
+      if (newCode === oldCode) return finish();
+      const count = await Transfer.countRecordsForEvent(oldCode);
+      if (count === 0) {
+        App.toast(`Event Code is now "${newCode}".`);
+        return finish();
+      }
+      renderEventCodeChoice(oldCode, newCode, count, setup.role, finish);
     });
     document.getElementById('cm-clear-sample').addEventListener('click', async () => {
       await Seed.clear();
@@ -129,6 +146,34 @@ window.UiSetup = (function () {
     const root = document.getElementById('modal-root');
     root.innerHTML = `<div class="modal-overlay"><div class="modal-box">${innerHtml}</div></div>`;
     return root;
+  }
+
+  // A code change is either a typo fix (records should follow) or a switch to
+  // another event, like PRACTICE back to the real one (records should stay).
+  function renderEventCodeChoice(oldCode, newCode, count, role, finish) {
+    const oldSafe = Utils.escapeHtml(oldCode);
+    const newSafe = Utils.escapeHtml(newCode);
+    const sendNote = role === 'scout' ? ' They will show as not sent yet, so send them again.' : '';
+    const root = showModal(`
+      <h2>Change Event Code to "${newSafe}"?</h2>
+      <p>This device has <strong>${count} record(s)</strong> saved under "${oldSafe}".</p>
+      <div class="btn-stack">
+        <button id="ec-move" class="btn">Fix a typo: move them to "${newSafe}"</button>
+        <p class="muted" style="margin:0;">${count} record(s) change to "${newSafe}".${sendNote}</p>
+        <button id="ec-keep" class="btn secondary">Different event: leave them under "${oldSafe}"</button>
+        <p class="muted" style="margin:0;">For example, switching from PRACTICE back to the real event.</p>
+        <button id="ec-cancel" class="btn secondary">Cancel</button>
+      </div>`);
+    root.querySelector('#ec-move').addEventListener('click', async () => {
+      const { moved } = await Transfer.changeEventCode(oldCode, newCode);
+      App.toast(`Event Code is now "${newCode}". ${moved} record(s) moved.`);
+      finish();
+    });
+    root.querySelector('#ec-keep').addEventListener('click', () => {
+      App.toast(`Event Code is now "${newCode}".`);
+      finish();
+    });
+    root.querySelector('#ec-cancel').addEventListener('click', () => (root.innerHTML = ''));
   }
 
   async function renderClearAllConfirm(onDone) {

@@ -11,16 +11,24 @@ window.UiSync = (function () {
 
   // ---------- Scout side ----------
 
-  async function pendingScoutRecords(setup) {
-    const matches = (await Db.getAllByIndex('matches', 'scoutId', setup.scoutId)).filter(Transfer.isPending);
-    const pit = (await Db.getAll('pit')).filter((r) => r.scoutId === setup.scoutId && Transfer.isPending(r));
+  // Only this event's records are sent, so practice data saved under another
+  // code (e.g. PRACTICE) never reaches the Master's pick list for the real event.
+  async function allScoutRecords(setup) {
+    const isMine = (r) => r.scoutId === setup.scoutId && r.eventCode === setup.eventCode;
+    const matches = (await Db.getAllByIndex('matches', 'scoutId', setup.scoutId)).filter(isMine);
+    const pit = (await Db.getAll('pit')).filter(isMine);
     return { matches, pit };
   }
 
-  async function allScoutRecords(setup) {
+  async function pendingScoutRecords(setup) {
+    const { matches, pit } = await allScoutRecords(setup);
+    return { matches: matches.filter(Transfer.isPending), pit: pit.filter(Transfer.isPending) };
+  }
+
+  async function otherEventPendingCount(setup) {
     const matches = await Db.getAllByIndex('matches', 'scoutId', setup.scoutId);
     const pit = (await Db.getAll('pit')).filter((r) => r.scoutId === setup.scoutId);
-    return { matches, pit };
+    return [...matches, ...pit].filter((r) => r.eventCode !== setup.eventCode && Transfer.isPending(r)).length;
   }
 
   function plural(count, word, pluralWord) {
@@ -32,6 +40,10 @@ window.UiSync = (function () {
     const setup = App.requireSetup();
     if (!setup) return;
     const { matches, pit } = await pendingScoutRecords(setup);
+    const otherEventCount = await otherEventPendingCount(setup);
+    const otherEventNote = otherEventCount
+      ? `<p class="muted">${plural(otherEventCount, 'unsent record')} from other events (not "${Utils.escapeHtml(setup.eventCode)}") won't be included.</p>`
+      : '';
     container.innerHTML = `
       <div class="card">
         <h2>Send Your Records</h2>
@@ -39,6 +51,7 @@ window.UiSync = (function () {
           <span class="badge amber">${plural(matches.length, 'Match', 'Matches')} Not Sent Yet</span>
           <span class="badge amber">${plural(pit.length, 'Pit Report')} Not Sent Yet</span>
         </div>
+        ${otherEventNote}
         <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:12px;">
           <input id="include-sent" type="checkbox" style="margin-top:3px;" />
           <span>Also include records already marked Sent (use this to re-send everything)</span>
